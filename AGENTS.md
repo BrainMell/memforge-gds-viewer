@@ -1,0 +1,56 @@
+# Brief: make this chip viewer beginner friendly
+
+## Goal
+
+This is a browser viewer for GDS chip layouts (three.js + Vite). Make it look 3D and presentable to a beginner: realistic depth and lighting, but cartoonish and clean enough that someone who has never seen a chip layout can read it.
+
+## Run it
+
+```
+npm install
+npm start
+```
+
+Open `http://localhost:5173/?url=tinytapeout.gds` to load the sample layout. Add `&pdk=<name>` for another process. Without `url`, a file drop zone appears.
+
+## Where things are
+
+| File | What it holds |
+| --- | --- |
+| `src/viewer.js` | Scene, lights, camera, controls, GUI, selection, section view |
+| `src/GDS_data.js` | Layer materials (`addLayer`) |
+| `src/pdk_layers.js` | Per-process layer numbers, heights and colors |
+| `index.html` | Page layout and CSS |
+| `src/gds_processor_worker.js` | GDS parsing in a worker (WASM) |
+
+## Ideas
+
+- Softer lighting: ambient or hemisphere light, contact shadows or ambient occlusion
+- A toon or soft-plastic material with visible edges, so stacked layers stay distinct
+- A friendly, consistent color palette per layer type (wells, active, poly, metals, vias)
+- A legend that says in plain words what each layer is
+- Hover labels, and a one-click exploded view (the "Separate layers" slider already does the movement)
+- A cleaner control panel, with advanced settings collapsed
+- A smooth intro camera angle that shows the depth instead of a straight top-down view
+
+## Must keep working
+
+- Loading by `?url=`, `?pdk=` and drag and drop
+- Every PDK in `src/pdk_layers.js`, with its layer order and relative heights
+- Layer toggles, click to select, isolate, zoom, section view and the number and arrow keys
+- Large designs: meshes are instanced, so avoid per-instance objects or materials
+- `npm run build`
+
+## Watch out for
+
+- Highlighting uses per-instance colors, so a new material or shader has to respect them
+- B&W depth mode reads and restores `color`, `metalness` and `roughness` on each layer material
+- The renderer outputs linear sRGB, so changing color space or tone mapping shifts every layer color
+- `src/gds_processor.js` and `src/gds_processor.wasm` are generated, do not edit them
+
+## How to commit
+
+- Work on `main`, no new branches
+- No code comments, match the existing style (Prettier)
+- Commit as the repo owner, with no co-author or session trailers
+- Say in the commit message what changed visually
