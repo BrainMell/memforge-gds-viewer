@@ -59,7 +59,10 @@ let animation_last_time = 0;
 
 const VIEW_3D = new THREE.Vector3(-0.35, -0.72, 0.6).normalize();
 const VIEW_TOP = new THREE.Vector3(0, -0.001, 1).normalize();
-const SKY = { top: [0.7, 0.83, 0.96], bottom: [0.96, 0.94, 0.9] };
+const SKIES = {
+  light: { top: [0.7, 0.83, 0.96], bottom: [0.96, 0.94, 0.9], flat: 0xdbe6f2 },
+  dark: { top: [0.05, 0.06, 0.12], bottom: [0.14, 0.15, 0.25], flat: 0x171a2b },
+};
 
 let effects, key_light, floor_mesh, refresh_legend, hover_timer;
 let view_direction = VIEW_3D;
@@ -1600,13 +1603,14 @@ function setHeightScale(scale) {
 
 function renderScene() {
   const black = experimental_bw_mode_on;
-  effects.setSky(black ? [0, 0, 0] : SKY.top, black ? [0, 0, 0] : SKY.bottom);
+  const sky = SKIES[UI.isDark() ? 'dark' : 'light'];
+  effects.setSky(black ? [0, 0, 0] : sky.top, black ? [0, 0, 0] : sky.bottom);
   scene.background = null;
 
   if (experimentalSettings.Outlines && !performanceSettings.logarithmicDepthBuffer && !black) {
     effects.render(scene, camera);
   } else {
-    renderer.setClearColor(black ? 0x000000 : 0xdbe6f2, 1);
+    renderer.setClearColor(black ? 0x000000 : sky.flat, 1);
     renderer.render(scene, camera);
   }
 
@@ -1742,6 +1746,9 @@ function initToolbar() {
       experimentalSettings['Auto rotation'] = experimental_auto_rotation;
       viewSettings.gui.controllersRecursive().forEach((c) => c.updateDisplay());
       return experimental_auto_rotation;
+    },
+    dark() {
+      return UI.toggleDark();
     },
     showAll() {
       for (const layer of Object.values(GDS.layers)) layerController(layer)?.setValue(true);

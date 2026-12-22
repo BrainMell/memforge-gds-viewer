@@ -78,9 +78,29 @@
         }
 
         body {
+            --card: rgba(255, 255, 255, 0.94);
+            --hover: #eef2fa;
+            --muted: #676b85;
+            --ink: #2b2d42;
+            --link: #2563eb;
             overflow: hidden;
             background: #dbe6f2;
-            color: #2b2d42;
+            color: var(--ink);
+        }
+
+        body.dark {
+            --card: rgba(31, 33, 52, 0.94);
+            --hover: #31344f;
+            --muted: #a6abc8;
+            --ink: #e8eaf6;
+            --link: #8ab4ff;
+            background: #171a2b;
+        }
+
+        body.dark #dropZone,
+        body.dark #loadingStatus {
+            background: var(--card);
+            color: var(--ink);
         }
 
         #MAIN_RENDERER {
@@ -92,7 +112,7 @@
         }
 
         .card {
-            background: rgba(255, 255, 255, 0.94);
+            background: var(--card);
             border-radius: 14px;
             box-shadow: 0 6px 24px rgba(43, 45, 66, 0.16);
         }
@@ -167,7 +187,7 @@
         .legendRow:hover,
         #toolbar button:hover,
         #legendToggle:hover {
-            background: #eef2fa;
+            background: var(--hover);
         }
 
         .legendRow b,
@@ -176,7 +196,7 @@
         }
 
         .legendRow small {
-            color: #676b85;
+            color: var(--muted);
             line-height: 1.35;
         }
 
@@ -239,12 +259,12 @@
         }
 
         #tooltip small {
-            color: #676b85;
+            color: var(--muted);
             margin-top: 4px;
         }
 
         .selection_link a {
-            color: #2563eb;
+            color: var(--link);
             cursor: pointer;
         }
 
@@ -256,6 +276,13 @@
             #sidebar {
                 width: 190px;
                 bottom: 70px;
+            }
+
+            #toolbar {
+                flex-wrap: wrap;
+                justify-content: center;
+                width: max-content;
+                max-width: calc(100% - 24px);
             }
 
             #toolbar button {
@@ -288,6 +315,7 @@
         <button data-action="explode">Explode layers</button>
         <button data-action="spin">Spin</button>
         <button data-action="showAll">Show all</button>
+        <button data-action="dark">Dark mode</button>
         <button data-action="help">?</button>
     </div>
 

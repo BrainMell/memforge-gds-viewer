@@ -4,7 +4,36 @@ const toolbar = document.getElementById('toolbar');
 const tooltip = document.getElementById('tooltip');
 const help = document.getElementById('help');
 
+const THEME_KEY = 'viewer-theme';
+
+export function isDark() {
+  return document.body.classList.contains('dark');
+}
+
+export function toggleDark() {
+  const dark = document.body.classList.toggle('dark');
+  try {
+    localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light');
+  } catch {
+    return dark;
+  }
+  return dark;
+}
+
+function initTheme() {
+  let saved = null;
+  try {
+    saved = localStorage.getItem(THEME_KEY);
+  } catch {
+    saved = null;
+  }
+  const dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+  document.body.classList.toggle('dark', dark);
+  setButtonActive('dark', dark);
+}
+
 export function initToolbar(actions) {
+  initTheme();
   for (const button of toolbar.querySelectorAll('button')) {
     button.addEventListener('click', () => {
       const name = button.dataset.action;
