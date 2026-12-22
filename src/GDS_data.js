@@ -1,6 +1,7 @@
 export { GDS };
 
 import * as THREE from 'three';
+import { describeLayer } from './layer_info.js';
 
 // GDS/Model
 let GDS = {
@@ -27,21 +28,25 @@ let GDS = {
       return;
     }
 
-    const materialParams = {};
-    materialParams.color = new THREE.Color().setRGB(
+    const info = describeLayer(name);
+    const pdk_color = new THREE.Color().setRGB(
       color[0],
       color[1],
       color[2],
       THREE.LinearSRGBColorSpace,
     );
+    const friendly_color = new THREE.Color().setStyle(info.color, THREE.LinearSRGBColorSpace);
+
+    const materialParams = {};
+    materialParams.color = friendly_color.clone();
     materialParams.opacity = color[3];
 
     const material = new THREE.MeshPhysicalMaterial();
     material.setValues(materialParams);
     material.side = THREE.DoubleSide; //THREE.FrontSide;
     material.flatShading = true;
-    material.roughness = 0.9;
-    material.metallness = 0.1;
+    material.roughness = 0.55;
+    material.metalness = 0.05;
     material.name = name;
 
     const layer = {
@@ -50,6 +55,9 @@ let GDS = {
       name: name,
       threejs_material: material,
       visual_order: visual_order,
+      info: info,
+      pdk_color: pdk_color,
+      friendly_color: friendly_color,
     };
     this.layers[layer_id] = layer;
   },

@@ -5,6 +5,8 @@ import Stats from 'three/examples/jsm/libs/stats.module.js';
 import { WORKER_MSG_TYPE } from './defines.js';
 import { GDS } from './GDS_data.js';
 import { legacyProcessToPDK, PDK_LAYERS } from './pdk_layers.js';
+import { createEffects } from './effects.js';
+import * as UI from './ui.js';
 
 // We can't load HTTP resources anyway, so let's just assume HTTPS
 function toHttps(url) {
@@ -50,16 +52,24 @@ let selection_helper;
 let isolation_history = [];
 let highlighted_objects = [];
 let highlighted_prev_colors = [];
-let highlight_color = new THREE.Color(-1, 2, -1, -1);
+let highlight_color = new THREE.Color(1.9, 1.7, 0.3);
 let mouse, mouse_moved, mouse_down_time;
 
 let animation_last_time = 0;
+
+const VIEW_3D = new THREE.Vector3(-0.35, -0.72, 0.6).normalize();
+const VIEW_TOP = new THREE.Vector3(0, -0.001, 1).normalize();
+const SKY = { top: [0.7, 0.83, 0.96], bottom: [0.96, 0.94, 0.9] };
+
+let effects, key_light, floor_mesh, refresh_legend, hover_timer;
+let view_direction = VIEW_3D;
+let height_scale = 1;
+let chip_height = 1;
 
 let cameraAnimmation = {
   initialized: false,
   animate: false,
   positionTarget: new THREE.Vector3(),
-  upTarget: new THREE.Vector3(),
   lookAtTarget: new THREE.Vector3(),
 };
 
@@ -238,6 +248,10 @@ function init() {
     'Auto rotation': experimental_auto_rotation,
     'Rotation speed': experimental_auto_rotation_speed,
     'Separate layers': experimental_separate_layers_level,
+    'Original colors': false,
+    'Height stretch': 1,
+    Shadows: true,
+    Outlines: true,
   };
 
   viewSettings = {
@@ -255,6 +269,8 @@ function init() {
   initGUI();
 
   initProcessLayers();
+
+  initToolbar();
 
   if (GDS_URL) {
     loadGDS(GDS_URL);
@@ -455,32 +471,25 @@ function init3D() {
   section_renderer.setSize(section_renderer_width, section_renderer_height);
   crossSectionDiv.appendChild(section_renderer.domElement);
 
-  scene.background = new THREE.Color(0x202020);
+  camera.up.set(0, 0, 1);
+  cameraControls.dispose();
+  createCameraControls(new THREE.Vector3());
 
-  // const ambient_light = new THREE.AmbientLight(0xffffff); // soft white light
-  // ambient_light.intensity = 2.6;
-  // scene.add(ambient_light);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xb3a8c4, 2.45));
 
-  let dirLight;
+  key_light = new THREE.DirectionalLight(0xfff1dc, 1.9);
+  key_light.castShadow = true;
+  key_light.shadow.mapSize.set(2048, 2048);
+  key_light.shadow.radius = 3;
+  scene.add(key_light);
+  scene.add(key_light.target);
 
-  dirLight = new THREE.DirectionalLight(0xffffff, 4 * 0.8);
-  dirLight.position.set(0, 0, 50);
-  scene.add(dirLight);
+  const fill_light = new THREE.DirectionalLight(0xcfe0ff, 0.6);
+  fill_light.position.set(60, 40, 30);
+  scene.add(fill_light);
 
-  // let lightHelper = new THREE.DirectionalLightHelper(dirLight);
-  // scene.add(lightHelper);
-
-  dirLight = new THREE.DirectionalLight(0xffffff, 2 * 0.8);
-  dirLight.position.set(-50, 0, 0);
-  scene.add(dirLight);
-
-  dirLight = new THREE.DirectionalLight(0xffffff, 3 * 0.8);
-  dirLight.position.set(0, 50, 0);
-  scene.add(dirLight);
-
-  dirLight = new THREE.DirectionalLight(0xffffff, 2 * 0.8);
-  dirLight.position.set(0, -50, 0);
-  scene.add(dirLight);
+  floor_mesh = createFloor();
+  scene.add(floor_mesh);
 
   section_renderer_box = new THREE.Box3();
   section_renderer_box.setFromCenterAndSize(
@@ -510,7 +519,9 @@ function initGUI() {
   guiPerformanceSettings.close();
 
   let guiExperimentalSettings = gui.addFolder('Experimental');
-  guiExperimentalSettings.open();
+  guiExperimentalSettings.close();
+  gui.close();
+  viewSettings.gui = gui;
 
   // View Settings
   viewSettings['isoleate_selection_or_back'] = function () {
@@ -603,9 +614,26 @@ function initGUI() {
     });
   guiExperimentalSettings
     .add(experimentalSettings, 'Separate layers', 0, 10, 0.01)
+    .listen()
     .onChange(function (new_value) {
       experimental_separate_layers_target = new_value;
+      UI.setButtonActive('explode', new_value > 0);
     });
+  guiExperimentalSettings
+    .add(experimentalSettings, 'Original colors')
+    .onChange(function (new_value) {
+      setOriginalColors(new_value);
+    });
+  guiExperimentalSettings
+    .add(experimentalSettings, 'Height stretch', 1, 6, 0.1)
+    .listen()
+    .onChange(function (new_value) {
+      setHeightScale(new_value);
+    });
+  guiExperimentalSettings.add(experimentalSettings, 'Shadows').onChange(function (new_value) {
+    key_light.castShadow = new_value;
+  });
+  guiExperimentalSettings.add(experimentalSettings, 'Outlines');
 }
 
 function updateGuiAfterLoad() {
@@ -628,6 +656,7 @@ function updateGuiAfterLoad() {
     viewSettings.layers_visibility[layer.name] = true;
     let widget = guiLayersFolder
       .add(viewSettings.layers_visibility, layer.name)
+      .listen()
       .onChange(function (new_value) {
         if (new_value) {
           camera.layers.enable(getTHREEJSLayerFromGDSLayer(viewSettings.layers[this._name]));
@@ -642,6 +671,7 @@ function updateGuiAfterLoad() {
           );
           raycaster.layers.disable(getTHREEJSLayerFromGDSLayer(viewSettings.layers[this._name]));
         }
+        refreshLegend();
       });
     widget.domElement.style =
       'border-left: 5px solid #' +
@@ -649,7 +679,8 @@ function updateGuiAfterLoad() {
       ';';
   }
 
-  // buildInstancesNamesFolder(viewSettings.instances['_ SORT_BY _']);
+  initLegend();
+  UI.showViewerUi();
 }
 
 function buildInstancesNamesFolder(sorted_by, rebuild = false) {
@@ -691,28 +722,23 @@ function animate() {
   let elapsed_time_ms = performance.now() - animation_last_time;
   animation_last_time = performance.now();
 
-  // Camera animation
   if (cameraAnimmation.animate) {
-    let lerp = 0.2;
-    let test_stop_distance = 0.25;
-
-    if (camera.position.distanceTo(cameraAnimmation.positionTarget) < test_stop_distance) {
-      cameraAnimmation.animate = false;
-      lerp = 1.0;
-    }
+    const lerp = 1 - Math.exp(-elapsed_time_ms / 110);
     camera.position.lerp(cameraAnimmation.positionTarget, lerp);
-    camera.up.lerp(cameraAnimmation.upTarget, lerp);
-
-    let target = new THREE.Vector3();
-    target.copy(cameraControls.target);
-    target.lerp(cameraAnimmation.lookAtTarget, lerp);
-
-    camera.lookAt(target.x, target.y, target.z);
-    camera.updateProjectionMatrix();
-
-    if (cameraControls) cameraControls.dispose();
-    createCameraControls(target);
+    cameraControls.target.lerp(cameraAnimmation.lookAtTarget, lerp);
+    const remaining = camera.position.distanceTo(cameraAnimmation.positionTarget);
+    if (remaining < cameraAnimmation.positionTarget.distanceTo(cameraControls.target) * 0.004) {
+      cameraAnimmation.animate = false;
+      camera.position.copy(cameraAnimmation.positionTarget);
+      cameraControls.target.copy(cameraAnimmation.lookAtTarget);
+    }
   }
+  cameraControls.update();
+
+  const distance = camera.position.distanceTo(cameraControls.target);
+  camera.near = Math.max(0.01, distance / 100);
+  camera.far = distance * 20 + 1000;
+  camera.updateProjectionMatrix();
 
   // Auto rotation
   if (experimental_auto_rotation && scene_root_group) {
@@ -745,21 +771,7 @@ function animate() {
     }
   }
 
-  // B&W mode
-  if (!experimental_bw_mode_on) {
-    scene.background = new THREE.Color(0x606060);
-  } else {
-    scene.background = new THREE.Color(0);
-  }
-
-  // Main render
-  renderer.render(scene, camera);
-
-  // Section view
-  if (experimental_show_section_on) {
-    scene.background = new THREE.Color(0);
-    section_renderer.render(scene, section_camera);
-  }
+  renderScene();
 
   // Debug FPS
   if (show_fps_stats) fps_stats.update();
@@ -831,6 +843,7 @@ function setTopCellGeometryVisibility(visible) {
 }
 
 function setBWModeOn(bw_mode_on) {
+  if (bw_mode_on == experimental_bw_mode_on) return;
   experimental_bw_mode_on = bw_mode_on;
 
   let index = 0;
@@ -853,6 +866,8 @@ function setBWModeOn(bw_mode_on) {
 
     index++;
   }
+  if (!bw_mode_on) experimental_bw_mode_prev_state = [];
+  refreshLegend();
 }
 
 function clearSelection() {
@@ -1019,66 +1034,32 @@ function isolateSelectionOrGoBack() {
 
 function setCameraInitialPosition(node) {
   if (node) {
-    const bbox = node.scene_bounding_box;
-    let center = new THREE.Vector3();
-
-    bbox.getCenter(center);
-
-    let positionTarget = new THREE.Vector3();
-    getCameraPositionForFitInView(bbox, positionTarget);
-    positionTarget.z = positionTarget.z * 5;
-    camera.position.copy(positionTarget);
-    camera.lookAt(center.x, center.y, 0);
-    camera.up.x = 0;
-    camera.up.y = 1;
-    camera.up.z = 0;
-    // camera.updateProjectionMatrix();
+    const center = getViewCenter(node);
+    const start = new THREE.Vector3();
+    getCameraPositionForFitInView(node.scene_bounding_box, start, VIEW_TOP);
+    camera.position.copy(start).sub(center).multiplyScalar(1.6).add(center);
+    cameraControls.target.copy(center);
+    camera.lookAt(center);
   }
 }
 
 function zoomNode(node) {
   if (node) {
-    const bbox = node.scene_bounding_box;
-    let center = new THREE.Vector3();
-
-    bbox.getCenter(center);
-
-    // setCameraPositionForFitInView(bbox, camera);
-    getCameraPositionForFitInView(bbox, cameraAnimmation.positionTarget);
-    cameraAnimmation.upTarget.x = 0;
-    cameraAnimmation.upTarget.y = 1;
-    cameraAnimmation.upTarget.z = 0;
-    cameraAnimmation.lookAtTarget.x = center.x;
-    cameraAnimmation.lookAtTarget.y = center.y;
-    cameraAnimmation.lookAtTarget.z = 0;
+    getCameraPositionForFitInView(
+      node.scene_bounding_box,
+      cameraAnimmation.positionTarget,
+      view_direction,
+    );
+    cameraAnimmation.lookAtTarget.copy(getViewCenter(node));
     cameraAnimmation.animate = true;
-
-    // camera.up.x = 0;
-    // camera.up.y = 1;
-    // camera.up.z = 0;
-    // camera.lookAt(center.x, center.y, 0);
-    // camera.updateProjectionMatrix();
-
-    // if (cameraControls) cameraControls.dispose();
-    // createCameraControls(new THREE.Vector3(center.x, center.y, 0))
   }
 }
 
 function moveCameraToNode(node) {
   if (node) {
-    const bbox = node.scene_bounding_box;
-    let center = new THREE.Vector3();
-
-    bbox.getCenter(center);
-
-    cameraAnimmation.lookAtTarget.x = center.x; //camera.lookAt.x - (camera.position.x - center.x);
-    cameraAnimmation.lookAtTarget.y = center.y; // camera.lookAt.y - (camera.position.y - center.y);
-    cameraAnimmation.lookAtTarget.z = 0;
-
-    cameraAnimmation.positionTarget.x = center.x;
-    cameraAnimmation.positionTarget.y = center.y;
-    cameraAnimmation.positionTarget.z = camera.position.z;
-
+    const center = getViewCenter(node);
+    cameraAnimmation.positionTarget.copy(camera.position).sub(cameraControls.target).add(center);
+    cameraAnimmation.lookAtTarget.copy(center);
     cameraAnimmation.animate = true;
   }
 }
@@ -1086,9 +1067,13 @@ function moveCameraToNode(node) {
 function createCameraControls(target) {
   cameraControls = new OrbitControls.OrbitControls(camera, renderer.domElement);
   cameraControls.target.copy(target);
+  cameraControls.enableDamping = true;
+  cameraControls.dampingFactor = 0.12;
+  cameraControls.addEventListener('start', () => {
+    cameraAnimmation.animate = false;
+    UI.hideTooltip();
+  });
   cameraControls.update();
-  // cameraControls.enableDamping = true;
-  // cameraControls.dampingFactor = 0.2;
 }
 
 function zoomSelection() {
@@ -1098,6 +1083,8 @@ function zoomSelection() {
 }
 
 function highlightObject(graph_node) {
+  if (graph_node == GDS.root_node) return;
+
   highlighted_objects.push(graph_node);
 
   const cell = GDS.cells[graph_node.cell_name];
@@ -1129,44 +1116,68 @@ function turnOffHighlight() {
   highlighted_prev_colors = [];
 }
 
-function getCameraPositionForFitInView(bounding_box, new_position) {
-  const extra = 1.1;
-  let size = new THREE.Vector3();
-  bounding_box.getSize(size);
-
-  let center = new THREE.Vector3();
-  bounding_box.getCenter(center);
-
-  let fov_radians = (camera.fov / 180) * Math.PI;
-
-  let camera_z = Math.max(
-    (size.y * extra) / 2 / Math.tan(fov_radians / 2),
-    (size.x * extra) / 2 / camera.aspect / Math.tan(fov_radians / 2),
-  );
-
-  // The distance is calculated to the rectangle (x,z) closest to the camera
-  camera_z = camera_z + bounding_box.max.z;
-
-  new_position.set(center.x, center.y, camera_z);
-}
-function setCameraPositionForFitInView(bounding_box, target_camera) {
-  getCameraPositionForFitInView(bounding_box, target_camera.position);
+function getViewBox(bounding_box) {
+  const box = bounding_box.clone();
+  box.max.z += experimental_separate_layers_target * (Object.keys(GDS.layers).length - 1);
+  box.min.z *= height_scale;
+  box.max.z *= height_scale;
+  return box;
 }
 
-function resetRenderer() {
+function getViewCenter(node) {
+  return getViewBox(node.scene_bounding_box).getCenter(new THREE.Vector3());
+}
+
+function getCameraPositionForFitInView(bounding_box, new_position, direction) {
+  const box = getViewBox(bounding_box);
+  const center = box.getCenter(new THREE.Vector3());
+  const right = new THREE.Vector3(0, 0, 1).cross(direction).normalize();
+  const up = direction.clone().cross(right);
+  const tan_v = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const side_panel = window.innerWidth > 900 ? 0.62 : 0.94;
+  const tan_h = tan_v * camera.aspect * side_panel;
+
+  let distance = 0;
+  for (let i = 0; i < 8; i++) {
+    const corner = new THREE.Vector3(
+      i & 1 ? box.max.x : box.min.x,
+      i & 2 ? box.max.y : box.min.y,
+      i & 4 ? box.max.z : box.min.z,
+    ).sub(center);
+    const depth = corner.dot(direction);
+    distance = Math.max(
+      distance,
+      depth + Math.abs(corner.dot(right)) / tan_h,
+      depth + Math.abs(corner.dot(up)) / (tan_v * 0.8),
+    );
+  }
+
+  new_position
+    .copy(direction)
+    .multiplyScalar(distance * 0.97)
+    .add(center);
+}
+function resetRenderer(
+  antialias = performanceSettings?.antialias ?? true,
+  logarithmicDepthBuffer = performanceSettings?.logarithmicDepthBuffer ?? false,
+) {
   if (renderer != undefined) {
     document.body.removeChild(document.getElementById('MAIN_RENDERER'));
+    effects.dispose();
     renderer.dispose();
   }
 
   renderer = new THREE.WebGLRenderer({
-    antialias: performanceSettings.antialias,
-    logarithmicDepthBuffer: performanceSettings.logarithmicDepthBuffer,
+    antialias,
+    logarithmicDepthBuffer,
   });
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
   renderer.domElement.id = 'MAIN_RENDERER';
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.setPixelRatio(window.devicePixelRatio);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  effects = createEffects(renderer, antialias ? 4 : 0);
 
   document.body.appendChild(renderer.domElement);
 
@@ -1182,6 +1193,7 @@ window.onresize = function () {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  effects.setSize();
 };
 
 function initWindowEvents() {
@@ -1219,6 +1231,7 @@ function initWindowEvents() {
 
   window.onmousemove = function (event) {
     mouse_moved = true;
+    scheduleHover(event);
 
     if (event.target != renderer.domElement) return;
 
@@ -1275,6 +1288,8 @@ function initWindowEvents() {
     if (event.button != 0 || (elapsed_time_ms > 100 && mouse_moved)) return;
 
     clearSelection();
+    clearTimeout(hover_timer);
+    UI.hideTooltip();
 
     mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
     mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
@@ -1438,6 +1453,11 @@ function buildMeshesScene(top_node, main_matrix) {
     );
 
     instanced_mesh.name = reference_mesh.name;
+    instanced_mesh.castShadow = true;
+    instanced_mesh.receiveShadow = true;
+    instanced_mesh.position.z =
+      experimental_separate_layers_level *
+      GDS.layers[GDS.makeLayerId(mesh.layer_number, mesh.layer_datatype)].visual_order;
 
     let color = new THREE.Color(1, 1, 1);
     for (let j = 0; j < mesh.instances.length; j++) {
@@ -1483,6 +1503,8 @@ function buildScene(node, reset_camera = true) {
 
   buildMeshesScene(GDS.root_node, main_matrix);
 
+  fitSceneToDesign();
+
   // // Test for checking nodes bounding boxes
   // // Those bounding boxes could then be used to filter objects for raycasting
   // let bbox_root_group = new THREE.Group();
@@ -1518,4 +1540,211 @@ function buildScene(node, reset_camera = true) {
   viewSettings.filler_cells = true;
   viewSettings.top_cell_geometry = true;
   buildInstancesNamesFolder(viewSettings.instances['_ SORT_BY _'], true);
+}
+
+function createFloor() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 256;
+  const context = canvas.getContext('2d');
+  context.filter = 'blur(18px)';
+  context.fillStyle = 'rgba(45, 40, 80, 0.38)';
+  context.fillRect(48, 48, 160, 160);
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(1, 1),
+    new THREE.MeshBasicMaterial({
+      map: new THREE.CanvasTexture(canvas),
+      transparent: true,
+      depthWrite: false,
+    }),
+  );
+  floor.visible = false;
+  return floor;
+}
+
+function fitSceneToDesign() {
+  const box = GDS.root_node.scene_bounding_box;
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  chip_height = Math.max(size.z, 0.001);
+  const width = Math.max(size.x, size.y, 0.001);
+  const stretch = THREE.MathUtils.clamp((0.14 * width) / chip_height, 1, 3);
+  experimentalSettings['Height stretch'] = Math.round(stretch * 10) / 10;
+  setHeightScale(experimentalSettings['Height stretch']);
+
+  floor_mesh.visible = true;
+  floor_mesh.scale.set(size.x * 1.6, size.y * 1.6, 1);
+}
+
+function setHeightScale(scale) {
+  height_scale = scale;
+  if (!scene_root_group || !GDS.root_node) return;
+  scene_root_group.scale.z = scale;
+  UI.setHeightNote(scale);
+
+  const box = GDS.root_node.scene_bounding_box;
+  const center = box.getCenter(new THREE.Vector3());
+  const radius = box.getSize(new THREE.Vector3()).length() * 0.6 + 0.001;
+  floor_mesh.position.set(center.x, center.y, box.min.z * scale - radius * 0.02);
+
+  key_light.target.position.set(center.x, center.y, 0);
+  key_light.position.set(center.x - radius, center.y - radius * 0.4, radius * 1.2);
+  const shadow_camera = key_light.shadow.camera;
+  shadow_camera.left = shadow_camera.bottom = -radius;
+  shadow_camera.right = shadow_camera.top = radius;
+  shadow_camera.near = radius * 0.05;
+  shadow_camera.far = radius * 4;
+  shadow_camera.updateProjectionMatrix();
+  key_light.shadow.bias = -0.0002;
+  key_light.shadow.normalBias = radius * 0.0006;
+}
+
+function renderScene() {
+  const black = experimental_bw_mode_on;
+  effects.setSky(black ? [0, 0, 0] : SKY.top, black ? [0, 0, 0] : SKY.bottom);
+  scene.background = null;
+
+  if (experimentalSettings.Outlines && !performanceSettings.logarithmicDepthBuffer && !black) {
+    effects.render(scene, camera);
+  } else {
+    renderer.setClearColor(black ? 0x000000 : 0xdbe6f2, 1);
+    renderer.render(scene, camera);
+  }
+
+  if (experimental_show_section_on) {
+    const stretch = scene_root_group ? scene_root_group.scale.z : 1;
+    if (scene_root_group) scene_root_group.scale.z = 1;
+    const floor_visible = floor_mesh.visible;
+    floor_mesh.visible = false;
+    scene.background = new THREE.Color(0);
+    section_renderer.render(scene, section_camera);
+    scene.background = null;
+    floor_mesh.visible = floor_visible;
+    if (scene_root_group) scene_root_group.scale.z = stretch;
+  }
+}
+
+function setOriginalColors(original) {
+  const bw = experimental_bw_mode_on;
+  if (bw) setBWModeOn(false);
+  for (const layer of Object.values(GDS.layers)) {
+    layer.threejs_material.color.copy(original ? layer.pdk_color : layer.friendly_color);
+  }
+  if (bw) setBWModeOn(true);
+  refreshLegend();
+}
+
+function layersOfEntry(entry) {
+  return Object.values(GDS.layers).filter((layer) => layer.info.key == entry.key);
+}
+
+function layerController(layer) {
+  return guiLayersFolder.controllers.find((controller) => controller.property == layer.name);
+}
+
+function initLegend() {
+  const used = new Set(
+    Object.values(GDS.meshes).map((mesh) =>
+      GDS.makeLayerId(mesh.layer_number, mesh.layer_datatype),
+    ),
+  );
+  const entries = new Map();
+  Object.entries(GDS.layers)
+    .filter(([layer_id]) => used.has(layer_id))
+    .sort(
+      (a, b) =>
+        (a[1].info.key == 'plugs') - (b[1].info.key == 'plugs') ||
+        b[1].visual_order - a[1].visual_order,
+    )
+    .forEach(([, layer]) => entries.set(layer.info.key, layer.info));
+
+  refresh_legend = UI.buildLegend([...entries.values()], {
+    onToggle(entry) {
+      const layers = layersOfEntry(entry);
+      const visible = layers.some((layer) => viewSettings.layers_visibility[layer.name]);
+      for (const layer of layers) layerController(layer).setValue(!visible);
+    },
+    onHover(entry) {
+      highlightEntry(entry);
+    },
+  });
+  refreshLegend();
+}
+
+function refreshLegend() {
+  if (!refresh_legend) return;
+  refresh_legend(
+    (entry) => layersOfEntry(entry).some((layer) => viewSettings.layers_visibility[layer.name]),
+    (entry) =>
+      '#' + layersOfEntry(entry)[0].threejs_material.color.getHexString(THREE.LinearSRGBColorSpace),
+  );
+}
+
+function highlightEntry(entry) {
+  if (experimental_bw_mode_on) return;
+  for (const layer of Object.values(GDS.layers)) {
+    const material = layer.threejs_material;
+    const faded = entry != null && layer.info.key != entry.key;
+    material.transparent = faded;
+    material.opacity = faded ? 0.07 : 1;
+    material.depthWrite = !faded;
+    material.needsUpdate = true;
+  }
+}
+
+function scheduleHover(event) {
+  clearTimeout(hover_timer);
+  UI.hideTooltip();
+  if (event.buttons || event.target != renderer.domElement) return;
+  const { clientX, clientY } = event;
+  hover_timer = setTimeout(() => {
+    const pointer = new THREE.Vector2(
+      (clientX / window.innerWidth) * 2 - 1,
+      -(clientY / window.innerHeight) * 2 + 1,
+    );
+    raycaster.setFromCamera(pointer, camera);
+    const hit = raycaster
+      .intersectObject(scene, true)
+      .find((item) => item.object.isInstancedMesh && item.object.visible);
+    if (!hit) return;
+    const mesh = GDS.meshes[hit.object.name];
+    const layer = GDS.layers[GDS.makeLayerId(mesh.layer_number, mesh.layer_datatype)];
+    const node = mesh.instances[hit.instanceId].node;
+    UI.showTooltip(
+      clientX,
+      clientY,
+      layer.info.label,
+      layer.info.text,
+      `${layer.name} · ${node.instance_name || node.cell_name}`,
+    );
+  }, 120);
+}
+
+function initToolbar() {
+  UI.initToolbar({
+    view3d() {
+      view_direction = VIEW_3D;
+      zoomNode(GDS.root_node);
+    },
+    viewTop() {
+      view_direction = VIEW_TOP;
+      zoomNode(GDS.root_node);
+    },
+    explode() {
+      const on = experimental_separate_layers_target == 0;
+      const level = on ? Math.min(10, Math.round((chip_height / 4) * 100) / 100) : 0;
+      experimental_separate_layers_target = level;
+      experimentalSettings['Separate layers'] = level;
+      zoomNode(GDS.root_node);
+      return on;
+    },
+    spin() {
+      experimental_auto_rotation = !experimental_auto_rotation;
+      experimentalSettings['Auto rotation'] = experimental_auto_rotation;
+      viewSettings.gui.controllersRecursive().forEach((c) => c.updateDisplay());
+      return experimental_auto_rotation;
+    },
+    showAll() {
+      for (const layer of Object.values(GDS.layers)) layerController(layer)?.setValue(true);
+    },
+  });
 }
