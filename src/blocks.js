@@ -151,6 +151,7 @@ export function createBlockMap(blocks, onPick) {
   }
 
   const point = new THREE.Vector3();
+  const widths = new Map();
 
   return {
     group,
@@ -169,11 +170,12 @@ export function createBlockMap(blocks, onPick) {
         label.style.display = point.z < 1 ? '' : 'none';
         const x = ((point.x + 1) / 2) * window.innerWidth;
         let y = ((1 - point.y) / 2) * window.innerHeight;
-        const half = label.offsetWidth / 2;
+        widths.set(label, widths.get(label) || label.offsetWidth);
+        const half = widths.get(label) / 2;
         for (let i = 0; i < placed.length; i++) {
           const other = placed[i];
-          if (Math.abs(other.x - x) < other.half + half && Math.abs(other.y - y) < 30) {
-            y = other.y + 30;
+          if (Math.abs(other.x - x) < other.half + half && Math.abs(other.y - y) < 29) {
+            y = other.y - 30;
             i = -1;
           }
         }

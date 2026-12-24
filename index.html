@@ -190,7 +190,9 @@
             cursor: pointer;
         }
 
-        #libNote {
+        #libNote,
+        #performanceNote {
+            display: block;
             color: var(--muted);
         }
 
@@ -423,6 +425,9 @@
                     >Add datasheet (.lib)<input id="libInput" type="file" accept=".lib" hidden
                 /></label>
                 <small id="libNote"></small>
+                <small id="performanceNote" class="hidden"
+                    >Large design: shadows, outlines and hover labels are off to keep it smooth.</small
+                >
             </div>
         </div>
         <div id="legend" class="card hidden">

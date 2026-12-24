@@ -62,8 +62,8 @@ let animation_last_time = 0;
 const VIEW_3D = new THREE.Vector3(-0.35, -0.72, 0.6).normalize();
 const VIEW_TOP = new THREE.Vector3(0, -0.001, 1).normalize();
 const SKIES = {
-  light: { top: [0.7, 0.83, 0.96], bottom: [0.96, 0.94, 0.9], flat: 0xdbe6f2 },
-  dark: { top: [0.05, 0.06, 0.12], bottom: [0.14, 0.15, 0.25], flat: 0x171a2b },
+  light: { top: [0.7, 0.83, 0.96], bottom: [0.96, 0.94, 0.9] },
+  dark: { top: [0.05, 0.06, 0.12], bottom: [0.14, 0.15, 0.25] },
 };
 
 let effects, key_light, floor_mesh, refresh_legend, hover_timer;
@@ -73,6 +73,10 @@ let chip_height = 1;
 let block_map, design_specs;
 let blocks = [];
 let tour_step = -1;
+let pending_frames = 0;
+let heavy_design = false;
+
+const HEAVY_TRIANGLES = 1500000;
 
 let cameraAnimmation = {
   initialized: false,
@@ -279,6 +283,7 @@ function init() {
   initProcessLayers();
 
   initToolbar();
+  initRenderTriggers();
   initSpecs(() => design_specs);
 
   if (GDS_URL) {
@@ -744,6 +749,19 @@ function animate() {
   }
   cameraControls.update();
 
+  const moving =
+    cameraAnimmation.animate ||
+    experimental_auto_rotation ||
+    experimental_separate_layers_level != experimental_separate_layers_target;
+  if (
+    experimental_auto_rotation ||
+    experimental_separate_layers_level != experimental_separate_layers_target
+  ) {
+    renderer.shadowMap.needsUpdate = true;
+  }
+  if (!moving && pending_frames <= 0) return;
+  pending_frames--;
+
   const distance = camera.position.distanceTo(cameraControls.target);
   camera.near = Math.max(0.01, distance / 100);
   camera.far = distance * 20 + 1000;
@@ -1072,6 +1090,7 @@ function createCameraControls(target) {
   cameraControls.target.copy(target);
   cameraControls.enableDamping = true;
   cameraControls.dampingFactor = 0.12;
+  cameraControls.addEventListener('change', () => requestRender(false));
   cameraControls.addEventListener('start', () => {
     cameraAnimmation.animate = false;
     UI.hideTooltip();
@@ -1179,6 +1198,8 @@ function resetRenderer(
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   effects = createEffects(renderer, antialias ? 4 : 0);
 
@@ -1506,6 +1527,7 @@ function buildScene(node, reset_camera = true) {
 
   buildMeshesScene(GDS.root_node, main_matrix);
 
+  applyQuality();
   fitSceneToDesign();
   buildBlockMap();
 
@@ -1612,7 +1634,8 @@ function renderScene() {
   if (experimentalSettings.Outlines && !performanceSettings.logarithmicDepthBuffer && !black) {
     effects.render(scene, camera);
   } else {
-    renderer.setClearColor(black ? 0x000000 : sky.flat, 1);
+    const flat = black ? [0, 0, 0] : sky.bottom;
+    renderer.setClearColor(new THREE.Color().setRGB(...flat, THREE.LinearSRGBColorSpace), 1);
     renderer.render(scene, camera);
   }
 
@@ -1703,7 +1726,7 @@ function highlightEntry(entry) {
 function scheduleHover(event) {
   clearTimeout(hover_timer);
   UI.hideTooltip();
-  if (event.buttons || event.target != renderer.domElement) return;
+  if (heavy_design || event.buttons || event.target != renderer.domElement) return;
   const { clientX, clientY } = event;
   hover_timer = setTimeout(() => {
     const pointer = new THREE.Vector2(
@@ -1845,4 +1868,41 @@ function stopTour() {
   tour_step = -1;
   UI.hideTour();
   UI.setButtonActive('tour', false);
+}
+
+function requestRender(scene_changed = true) {
+  pending_frames = 3;
+  if (scene_changed && renderer) renderer.shadowMap.needsUpdate = true;
+}
+
+function initRenderTriggers() {
+  const events = ['pointerdown', 'pointerup', 'click', 'keydown', 'keyup', 'input', 'change'];
+  for (const name of [...events, 'pointerover', 'resize']) {
+    window.addEventListener(name, () => setTimeout(requestRender));
+  }
+}
+
+function countTriangles() {
+  return Object.values(GDS.meshes).reduce(
+    (total, mesh) =>
+      total + (mesh.threejs_mesh.geometry.index.count / 3) * (mesh.instances.length || 0),
+    0,
+  );
+}
+
+function applyQuality() {
+  requestRender();
+  const triangles = countTriangles();
+  console.log(`Triangles: ${Math.round(triangles)}`);
+  const heavy = triangles > HEAVY_TRIANGLES;
+  if (heavy == heavy_design) return;
+  heavy_design = heavy;
+  experimentalSettings.Shadows = !heavy;
+  experimentalSettings.Outlines = !heavy;
+  key_light.castShadow = !heavy;
+  renderer.setPixelRatio(heavy ? 1 : Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  effects.setSize();
+  viewSettings.gui?.controllersRecursive().forEach((c) => c.updateDisplay());
+  UI.setPerformanceNote(heavy);
 }

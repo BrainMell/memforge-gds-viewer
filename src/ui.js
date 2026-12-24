@@ -130,3 +130,7 @@ export function showTour(step, total, block, actions) {
 export function hideTour() {
   document.getElementById('tour').classList.add('hidden');
 }
+
+export function setPerformanceNote(heavy) {
+  document.getElementById('performanceNote').classList.toggle('hidden', !heavy);
+}
