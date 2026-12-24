@@ -7,6 +7,8 @@ import { GDS } from './GDS_data.js';
 import { legacyProcessToPDK, PDK_LAYERS } from './pdk_layers.js';
 import { createEffects } from './effects.js';
 import * as UI from './ui.js';
+import { createBlockMap, findBlocks, shortName } from './blocks.js';
+import { initSpecs, measureDesign, showSpecs } from './specs.js';
 
 // We can't load HTTP resources anyway, so let's just assume HTTPS
 function toHttps(url) {
@@ -68,6 +70,9 @@ let effects, key_light, floor_mesh, refresh_legend, hover_timer;
 let view_direction = VIEW_3D;
 let height_scale = 1;
 let chip_height = 1;
+let block_map, design_specs;
+let blocks = [];
+let tour_step = -1;
 
 let cameraAnimmation = {
   initialized: false,
@@ -274,6 +279,7 @@ function init() {
   initProcessLayers();
 
   initToolbar();
+  initSpecs(() => design_specs);
 
   if (GDS_URL) {
     loadGDS(GDS_URL);
@@ -879,8 +885,7 @@ function clearSelection() {
   if (isolation_history && isolation_history.length > 0) {
     const back_node = isolation_history[isolation_history.length - 1];
     const item = document.createElement('div');
-    item.innerHTML =
-      "back to <a href='#'>" + back_node.instance_name + ' </a>( ' + back_node.cell_name + ' )';
+    item.innerHTML = "back to <a href='#'>" + nodeName(back_node) + ' </a>';
     item.className = 'selection_link';
     item.onmousedown = function () {
       isolation_history.pop();
@@ -889,7 +894,7 @@ function clearSelection() {
     informationDiv.appendChild(item);
 
     guiIsolateSelectionButton.enable();
-    guiIsolateSelectionButton.name('Back to ' + back_node.instance_name);
+    guiIsolateSelectionButton.name('Back to ' + nodeName(back_node));
   } else {
     guiIsolateSelectionButton.name('Isolate selection / Back');
     guiIsolateSelectionButton.disable();
@@ -921,12 +926,7 @@ function selectNode(graph_node) {
     // const class_text = tree_node.instance_name ? '( ' + tree_node.cell_name + ' )' : '';
     // item.innerHTML = "<a href='#'>" + tree_node.instance_name + ' </a>' + class_text;
 
-    if (tree_node.instance_name) {
-      item.innerHTML =
-        "<a href='#'>" + tree_node.instance_name + ' </a>' + '( ' + tree_node.cell_name + ' )';
-    } else {
-      item.innerHTML = "<a href='#'>" + tree_node.cell_name + ' </a>';
-    }
+    item.innerHTML = "<a href='#'>" + nodeName(tree_node) + ' </a>';
 
     item.className = 'selection_link';
     item.style.paddingLeft = padding + 'px';
@@ -951,10 +951,10 @@ function selectNode(graph_node) {
   scene_root_group.add(selection_helper);
 
   guiIsolateSelectionButton.enable();
-  guiIsolateSelectionButton.name('Isolate: ' + graph_node.instance_name);
+  guiIsolateSelectionButton.name('Isolate: ' + nodeName(graph_node));
 
   guiZoomSelectionButton.enable();
-  guiZoomSelectionButton.name('Zoom: ' + graph_node.instance_name);
+  guiZoomSelectionButton.name('Zoom: ' + nodeName(graph_node));
 }
 
 function selectParent() {
@@ -1507,6 +1507,7 @@ function buildScene(node, reset_camera = true) {
   buildMeshesScene(GDS.root_node, main_matrix);
 
   fitSceneToDesign();
+  buildBlockMap();
 
   // // Test for checking nodes bounding boxes
   // // Those bounding boxes could then be used to filter objects for raycasting
@@ -1602,6 +1603,7 @@ function setHeightScale(scale) {
 }
 
 function renderScene() {
+  updateBlockMap();
   const black = experimental_bw_mode_on;
   const sky = SKIES[UI.isDark() ? 'dark' : 'light'];
   effects.setSky(black ? [0, 0, 0] : sky.top, black ? [0, 0, 0] : sky.bottom);
@@ -1617,12 +1619,15 @@ function renderScene() {
   if (experimental_show_section_on) {
     const stretch = scene_root_group ? scene_root_group.scale.z : 1;
     if (scene_root_group) scene_root_group.scale.z = 1;
+    const map_visible = block_map?.group.visible;
+    if (block_map) block_map.group.visible = false;
     const floor_visible = floor_mesh.visible;
     floor_mesh.visible = false;
     scene.background = new THREE.Color(0);
     section_renderer.render(scene, section_camera);
     scene.background = null;
     floor_mesh.visible = floor_visible;
+    if (block_map) block_map.group.visible = map_visible;
     if (scene_root_group) scene_root_group.scale.z = stretch;
   }
 }
@@ -1718,7 +1723,7 @@ function scheduleHover(event) {
       clientY,
       layer.info.label,
       layer.info.text,
-      `${layer.name} · ${node.instance_name || node.cell_name}`,
+      `${layer.name} · ${nodeName(node)}`,
     );
   }, 120);
 }
@@ -1747,6 +1752,22 @@ function initToolbar() {
       viewSettings.gui.controllersRecursive().forEach((c) => c.updateDisplay());
       return experimental_auto_rotation;
     },
+    blocks() {
+      stopTour();
+      const on = !block_map?.group.visible;
+      setBlockMapVisible(on);
+      if (on) {
+        view_direction = VIEW_TOP;
+        UI.setButtonActive('viewTop', false);
+        zoomNode(GDS.root_node);
+      }
+      return on;
+    },
+    tour() {
+      if (tour_step >= 0) stopTour();
+      else showTourStep(0);
+      return tour_step >= 0;
+    },
     dark() {
       return UI.toggleDark();
     },
@@ -1754,4 +1775,74 @@ function initToolbar() {
       for (const layer of Object.values(GDS.layers)) layerController(layer)?.setValue(true);
     },
   });
+}
+
+function nodeName(node) {
+  if (node.instance_name && !node.instance_name.includes('?')) return node.instance_name;
+  let top = node;
+  while (top.parent) top = top.parent;
+  return top == node ? node.cell_name : shortName(node.cell_name, top.cell_name);
+}
+
+function buildBlockMap() {
+  stopTour();
+  block_map?.dispose();
+  blocks = findBlocks(GDS.root_node);
+  block_map = blocks.length ? createBlockMap(blocks, pickBlock) : undefined;
+  if (block_map) {
+    scene_root_group.add(block_map.group);
+    block_map.group.visible = false;
+  }
+  design_specs = measureDesign(GDS.root_node, blocks);
+  showSpecs(design_specs);
+  UI.setBlocksAvailable(blocks.length > 0);
+}
+
+function setBlockMapVisible(visible) {
+  if (block_map) block_map.group.visible = visible;
+  UI.setButtonActive('blocks', visible);
+}
+
+function updateBlockMap() {
+  if (!block_map) return;
+  const layers = Object.keys(GDS.layers).length - 1;
+  const top = GDS.root_node.scene_bounding_box.max.z + experimental_separate_layers_level * layers;
+  camera.updateMatrixWorld();
+  block_map.update(camera, height_scale, top, tour_step >= 0 ? blocks[tour_step].id : null);
+}
+
+function focusBlock(block) {
+  view_direction = VIEW_3D;
+  zoomNode({
+    scene_bounding_box: block.main
+      .clone()
+      .expandByScalar(GDS.root_node.scene_bounding_box.getSize(new THREE.Vector3()).x * 0.08),
+  });
+}
+
+function pickBlock(block) {
+  showTourStep(blocks.indexOf(block));
+  UI.setButtonActive('tour', true);
+}
+
+function showTourStep(step) {
+  if (!block_map) return;
+  tour_step = (step + blocks.length) % blocks.length;
+  const block = blocks[tour_step];
+  setBlockMapVisible(true);
+  focusBlock(block);
+  UI.showTour(tour_step, blocks.length, block, {
+    back: () => showTourStep(tour_step - 1),
+    next: () => showTourStep(tour_step + 1),
+    close: () => {
+      stopTour();
+      zoomNode(GDS.root_node);
+    },
+  });
+}
+
+function stopTour() {
+  tour_step = -1;
+  UI.hideTour();
+  UI.setButtonActive('tour', false);
 }

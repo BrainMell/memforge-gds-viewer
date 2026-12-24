@@ -15,20 +15,22 @@ Open `http://localhost:5173/?url=tinytapeout.gds` to load the sample layout. Add
 
 ## Where things are
 
-| File | What it holds |
-| --- | --- |
-| `src/viewer.js` | Scene, lights, camera, controls, GUI, selection, section view |
-| `src/GDS_data.js` | Layer materials (`addLayer`) |
-| `src/effects.js` | Outlines, contact shading and background sky |
-| `src/layer_info.js` | Plain-language layer names and friendly colors |
-| `src/ui.js` | Legend, toolbar and hover tooltip |
-| `src/pdk_layers.js` | Per-process layer numbers, heights and colors |
-| `index.html` | Page layout and CSS |
-| `src/gds_processor_worker.js` | GDS parsing in a worker (WASM) |
+| File                          | What it holds                                                 |
+| ----------------------------- | ------------------------------------------------------------- |
+| `src/viewer.js`               | Scene, lights, camera, controls, GUI, selection, section view |
+| `src/GDS_data.js`             | Layer materials (`addLayer`)                                  |
+| `src/effects.js`              | Outlines, contact shading and background sky                  |
+| `src/layer_info.js`           | Plain-language layer names and friendly colors                |
+| `src/blocks.js`               | SRAM block detection by OpenRAM cell names, block map labels  |
+| `src/specs.js`                | Specs measured from the layout or read from a `.lib`          |
+| `src/ui.js`                   | Legend, toolbar and hover tooltip                             |
+| `src/pdk_layers.js`           | Per-process layer numbers, heights and colors                 |
+| `index.html`                  | Page layout and CSS                                           |
+| `src/gds_processor_worker.js` | GDS parsing in a worker (WASM)                                |
 
 ## Ideas still open
 
-- A guided tour that walks through the layers from the silicon base up
+- Animate the path of a read and a write across the block map
 - A way to load the sample layout from the empty drop screen
 - True ambient occlusion and softer shadows on capable GPUs
 

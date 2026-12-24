@@ -32,7 +32,8 @@ export function describeLayer(name) {
   }
   if (n.includes('well')) {
     const color = n.startsWith('p') ? '#d9a9c4' : '#a9bfe8';
-    return info(name, 'Well', 'A treated patch of silicon where transistors live.', color);
+    const kind = n.startsWith('p') ? 'P-well' : n.startsWith('nw') ? 'N-well' : 'Well';
+    return info(name, kind, 'A treated patch of silicon where transistors live.', color);
   }
   if (n === 'fin') {
     return info(name, 'Fins', 'Thin silicon ridges that form the transistor channel.', '#1f9d6b');

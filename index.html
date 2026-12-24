@@ -144,6 +144,103 @@
             flex-shrink: 0;
         }
 
+        #specs {
+            padding: 6px;
+            flex-shrink: 0;
+        }
+
+        #specsToggle {
+            font-size: 14px;
+            font-weight: bold;
+            padding: 4px 8px;
+        }
+
+        #specs.collapsed #specBody {
+            display: none;
+        }
+
+        #specBody {
+            padding: 0 8px 4px;
+            font-size: 12px;
+        }
+
+        #specList {
+            display: grid;
+            grid-template-columns: auto auto;
+            gap: 3px 10px;
+            margin: 4px 0 8px;
+        }
+
+        #specList dt {
+            color: var(--muted);
+        }
+
+        #specList dd {
+            margin: 0;
+            text-align: right;
+            font-weight: bold;
+        }
+
+        #libButton {
+            display: block;
+            text-align: center;
+            padding: 5px;
+            border-radius: 9px;
+            background: var(--hover);
+            cursor: pointer;
+        }
+
+        #libNote {
+            color: var(--muted);
+        }
+
+        #blockLabels {
+            position: absolute;
+            inset: 0;
+            overflow: hidden;
+            pointer-events: none;
+        }
+
+        .blockLabel {
+            position: absolute;
+            left: 0;
+            top: 0;
+            padding: 3px 10px;
+            border: 3px solid;
+            background: var(--card);
+            font-size: 12px;
+            font-weight: bold;
+            white-space: nowrap;
+            pointer-events: auto;
+        }
+
+        .blockLabel.dimmed {
+            opacity: 0.4;
+        }
+
+        #tour {
+            position: absolute;
+            right: 14px;
+            bottom: 80px;
+            width: 270px;
+            padding: 14px 16px;
+            border-top: 6px solid;
+        }
+
+        #tour b {
+            display: block;
+            font-size: 18px;
+        }
+
+        #tour small {
+            color: var(--muted);
+        }
+
+        #tour button {
+            background: var(--hover);
+            padding: 6px 14px;
+        }
+
         #legend {
             display: flex;
             flex-direction: column;
@@ -223,6 +320,10 @@
             white-space: nowrap;
         }
 
+        #toolbar {
+            z-index: 2;
+        }
+
         #toolbar button {
             padding: 8px 12px;
             font-size: 13px;
@@ -269,6 +370,17 @@
         }
 
         @media (max-width: 700px) {
+            #specs {
+                display: none;
+            }
+
+            #tour {
+                left: 12px;
+                right: 12px;
+                width: auto;
+                bottom: 100px;
+            }
+
             .lil-gui.root.closed {
                 width: 110px;
             }
@@ -303,6 +415,16 @@
             <div id="instanceClassTitle">CHIP VIEWER</div>
             <div id="information"></div>
         </div>
+        <div id="specs" class="card hidden">
+            <button id="specsToggle">Specs</button>
+            <div id="specBody">
+                <dl id="specList"></dl>
+                <label id="libButton"
+                    >Add datasheet (.lib)<input id="libInput" type="file" accept=".lib" hidden
+                /></label>
+                <small id="libNote"></small>
+            </div>
+        </div>
         <div id="legend" class="card hidden">
             <button id="legendToggle">What am I looking at?</button>
             <div id="legendList"></div>
@@ -314,6 +436,8 @@
         <button data-action="viewTop">Top view</button>
         <button data-action="explode">Explode layers</button>
         <button data-action="spin">Spin</button>
+        <button data-action="blocks" class="hidden">Block map</button>
+        <button data-action="tour" class="hidden">Tour</button>
         <button data-action="showAll">Show all</button>
         <button data-action="dark">Dark mode</button>
         <button data-action="help">?</button>
@@ -330,6 +454,17 @@
         4: Zoom to selection<br>
         Arrows: move through the hierarchy, Esc: clear<br>
         <span id="heightNote"></span>
+    </div>
+
+    <div id="blockLabels" class="hidden"></div>
+
+    <div id="tour" class="card hidden">
+        <small></small>
+        <b></b>
+        <p></p>
+        <button data-tour="back">Back</button>
+        <button data-tour="next">Next</button>
+        <button data-tour="close">Close</button>
     </div>
 
     <div id="tooltip" class="card hidden"><b></b><span></span><small></small></div>

@@ -108,3 +108,25 @@ export function setHeightNote(scale) {
       ? `Heights are stretched ${scale.toFixed(1)}× so the layers are easier to see.`
       : '';
 }
+
+export function setBlocksAvailable(available) {
+  for (const name of ['blocks', 'tour']) {
+    toolbar.querySelector(`[data-action="${name}"]`).classList.toggle('hidden', !available);
+  }
+}
+
+export function showTour(step, total, block, actions) {
+  const card = document.getElementById('tour');
+  card.querySelector('small').textContent = `Stop ${step + 1} of ${total}`;
+  card.querySelector('b').textContent = block.label;
+  card.querySelector('p').textContent = block.text;
+  card.style.borderTopColor = block.color;
+  for (const button of card.querySelectorAll('button')) {
+    button.onclick = actions[button.dataset.tour];
+  }
+  card.classList.remove('hidden');
+}
+
+export function hideTour() {
+  document.getElementById('tour').classList.add('hidden');
+}
