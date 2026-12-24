@@ -75,8 +75,14 @@ let blocks = [];
 let tour_step = -1;
 let pending_frames = 0;
 let heavy_design = false;
+let reduced_quality = false;
+let last_motion = 0;
+let layer_triangles = {};
 
-const HEAVY_TRIANGLES = 1500000;
+const HEAVY_TRIANGLES = 1000000;
+const MOTION_PIXEL_RATIO = 0.6;
+const MOTION_SETTLE_MS = 200;
+const MOTION_TRIANGLES = 3000000;
 
 let cameraAnimmation = {
   initialized: false,
@@ -759,6 +765,8 @@ function animate() {
   ) {
     renderer.shadowMap.needsUpdate = true;
   }
+  setReducedQuality(heavy_design && (moving || performance.now() - last_motion < MOTION_SETTLE_MS));
+
   if (!moving && pending_frames <= 0) return;
   pending_frames--;
 
@@ -1090,7 +1098,10 @@ function createCameraControls(target) {
   cameraControls.target.copy(target);
   cameraControls.enableDamping = true;
   cameraControls.dampingFactor = 0.12;
-  cameraControls.addEventListener('change', () => requestRender(false));
+  cameraControls.addEventListener('change', () => {
+    last_motion = performance.now();
+    requestRender(false);
+  });
   cameraControls.addEventListener('start', () => {
     cameraAnimmation.animate = false;
     UI.hideTooltip();
@@ -1631,6 +1642,9 @@ function renderScene() {
   effects.setSky(black ? [0, 0, 0] : sky.top, black ? [0, 0, 0] : sky.bottom);
   scene.background = null;
 
+  const all_layers = camera.layers.mask;
+  if (heavy_design) hideFineDetail();
+
   if (experimentalSettings.Outlines && !performanceSettings.logarithmicDepthBuffer && !black) {
     effects.render(scene, camera);
   } else {
@@ -1638,6 +1652,7 @@ function renderScene() {
     renderer.setClearColor(new THREE.Color().setRGB(...flat, THREE.LinearSRGBColorSpace), 1);
     renderer.render(scene, camera);
   }
+  camera.layers.mask = all_layers;
 
   if (experimental_show_section_on) {
     const stretch = scene_root_group ? scene_root_group.scale.z : 1;
@@ -1795,7 +1810,7 @@ function initToolbar() {
       return UI.toggleDark();
     },
     showAll() {
-      for (const layer of Object.values(GDS.layers)) layerController(layer)?.setValue(true);
+      resetView();
     },
   });
 }
@@ -1876,18 +1891,25 @@ function requestRender(scene_changed = true) {
 }
 
 function initRenderTriggers() {
-  const events = ['pointerdown', 'pointerup', 'click', 'keydown', 'keyup', 'input', 'change'];
-  for (const name of [...events, 'pointerover', 'resize']) {
+  for (const name of ['pointerup', 'click', 'keydown', 'keyup', 'input', 'change', 'resize']) {
     window.addEventListener(name, () => setTimeout(requestRender));
+  }
+  const legend = document.getElementById('legendList');
+  for (const name of ['pointerover', 'pointerout']) {
+    legend.addEventListener(name, () => setTimeout(requestRender));
   }
 }
 
 function countTriangles() {
-  return Object.values(GDS.meshes).reduce(
-    (total, mesh) =>
-      total + (mesh.threejs_mesh.geometry.index.count / 3) * (mesh.instances.length || 0),
-    0,
-  );
+  layer_triangles = {};
+  let total = 0;
+  for (const mesh of Object.values(GDS.meshes)) {
+    const layer_id = GDS.makeLayerId(mesh.layer_number, mesh.layer_datatype);
+    const count = (mesh.threejs_mesh.geometry.index.count / 3) * (mesh.instances.length || 0);
+    layer_triangles[layer_id] = (layer_triangles[layer_id] ?? 0) + count;
+    total += count;
+  }
+  return total;
 }
 
 function applyQuality() {
@@ -1905,4 +1927,70 @@ function applyQuality() {
   effects.setSize();
   viewSettings.gui?.controllersRecursive().forEach((c) => c.updateDisplay());
   UI.setPerformanceNote(heavy);
+}
+
+function hideFineDetail() {
+  const distance = camera.position.distanceTo(cameraControls.target);
+  const world_per_pixel =
+    (2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / window.innerHeight;
+  const tiny_plugs = world_per_pixel > 0.35;
+  const top_down = Object.entries(GDS.layers).sort((a, b) => b[1].visual_order - a[1].visual_order);
+  let drawn = 0;
+  for (const [layer_id, layer] of top_down) {
+    const plug = layer.info.key == 'plugs';
+    const shown = viewSettings.layers_visibility[layer.name];
+    let hide = plug && (tiny_plugs || reduced_quality);
+    if (reduced_quality && shown && !hide) {
+      const count = layer_triangles[layer_id] ?? 0;
+      hide = drawn > 0 && drawn + count > MOTION_TRIANGLES;
+      if (!hide) drawn += count;
+    }
+    if (hide) camera.layers.disable(getTHREEJSLayerFromGDSLayerId(layer_id));
+  }
+}
+
+function setReducedQuality(reduced) {
+  if (reduced == reduced_quality) return;
+  reduced_quality = reduced;
+  renderer.setPixelRatio(reduced ? MOTION_PIXEL_RATIO : 1);
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  effects.setSize();
+  pending_frames = 3;
+}
+
+function resetView() {
+  stopTour();
+  setBlockMapVisible(false);
+  const home = isolation_history[0];
+  isolation_history = [];
+  clearSelection();
+  if (home) buildScene(home);
+
+  for (const layer of Object.values(GDS.layers)) layerController(layer)?.setValue(true);
+  highlightEntry(null);
+  for (const cell_name in GDS.cells) {
+    setCellVisibility(cell_name, true);
+    viewSettings.instances.list[cell_name] = true;
+  }
+  viewSettings.filler_cells = true;
+  viewSettings.top_cell_geometry = true;
+
+  experimental_separate_layers_target = 0;
+  experimentalSettings['Separate layers'] = 0;
+  experimental_auto_rotation = false;
+  experimentalSettings['Auto rotation'] = false;
+  scene_root_group.position.set(0, 0, 0);
+  scene_root_group.rotation.set(0, 0, 0);
+  setBWModeOn(false);
+  setSectionViewVisibility(false);
+  experimentalSettings['Show section'] = false;
+  experimentalSettings['B&W depth colors'] = false;
+  UI.setButtonActive('explode', false);
+  UI.setButtonActive('spin', false);
+  UI.setButtonActive('viewTop', false);
+  viewSettings.gui.controllersRecursive().forEach((c) => c.updateDisplay());
+
+  view_direction = VIEW_3D;
+  zoomNode(GDS.root_node);
+  requestRender();
 }
