@@ -110,17 +110,19 @@ export function setHeightNote(scale) {
 }
 
 export function setBlocksAvailable(available) {
-  for (const name of ['blocks', 'tour']) {
+  for (const name of ['blocks', 'tour', 'read', 'write']) {
     toolbar.querySelector(`[data-action="${name}"]`).classList.toggle('hidden', !available);
   }
 }
 
-export function showTour(step, total, block, actions) {
+export function showTour({ step, total, kind, stop, playing }, actions) {
   const card = document.getElementById('tour');
-  card.querySelector('small').textContent = `Stop ${step + 1} of ${total}`;
-  card.querySelector('b').textContent = block.label;
-  card.querySelector('p').textContent = block.text;
-  card.style.borderTopColor = block.color;
+  card.querySelector('small').textContent = `${kind} · step ${step + 1} of ${total}`;
+  card.querySelector('b').textContent = stop.title;
+  card.querySelector('p').textContent = stop.text;
+  card.querySelector('progress').value = (step + 1) / total;
+  card.querySelector('[data-tour="play"]').textContent = playing ? 'Pause' : 'Play';
+  card.style.borderTopColor = stop.block.color;
   for (const button of card.querySelectorAll('button')) {
     button.onclick = actions[button.dataset.tour];
   }
@@ -133,4 +135,31 @@ export function hideTour() {
 
 export function setPerformanceNote(heavy) {
   document.getElementById('performanceNote').classList.toggle('hidden', !heavy);
+}
+
+const WELCOME_KEY = 'viewer-welcomed';
+
+export function showWelcome(actions) {
+  try {
+    if (localStorage.getItem(WELCOME_KEY)) return;
+  } catch {
+    return;
+  }
+  const card = document.getElementById('welcome');
+  for (const button of card.querySelectorAll('button')) {
+    button.onclick = () => {
+      hideWelcome();
+      actions[button.dataset.welcome]?.();
+    };
+  }
+  card.classList.remove('hidden');
+}
+
+export function hideWelcome() {
+  document.getElementById('welcome').classList.add('hidden');
+  try {
+    localStorage.setItem(WELCOME_KEY, '1');
+  } catch {
+    return;
+  }
 }

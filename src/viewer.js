@@ -8,6 +8,7 @@ import { legacyProcessToPDK, PDK_LAYERS } from './pdk_layers.js';
 import { createEffects } from './effects.js';
 import * as UI from './ui.js';
 import { createBlockMap, findBlocks, shortName } from './blocks.js';
+import { flowRoute, tourRoute } from './flows.js';
 import { initSpecs, measureDesign, showSpecs } from './specs.js';
 
 // We can't load HTTP resources anyway, so let's just assume HTTPS
@@ -73,6 +74,11 @@ let chip_height = 1;
 let block_map, design_specs;
 let blocks = [];
 let tour_step = -1;
+let route = [];
+let route_name = 'tour';
+let play_timer;
+
+const STEP_MS = 4500;
 let pending_frames = 0;
 let heavy_design = false;
 let reduced_quality = false;
@@ -1233,6 +1239,11 @@ window.onresize = function () {
 
 function initWindowEvents() {
   window.onkeyup = function (event) {
+    if (tour_step >= 0) {
+      const steps = { ArrowRight: 1, ArrowLeft: -1 };
+      if (steps[event.key]) return showTourStep(tour_step + steps[event.key]);
+      if (event.key == 'Escape') return stopTour();
+    }
     switch (event.key) {
       case '1':
         setFillerCellsVisibility(!viewSettings.filler_cells);
@@ -1802,9 +1813,13 @@ function initToolbar() {
       return on;
     },
     tour() {
-      if (tour_step >= 0) stopTour();
-      else showTourStep(0);
-      return tour_step >= 0;
+      return toggleRoute('tour');
+    },
+    read() {
+      return toggleRoute('read');
+    },
+    write() {
+      return toggleRoute('write');
     },
     dark() {
       return UI.toggleDark();
@@ -1834,6 +1849,9 @@ function buildBlockMap() {
   design_specs = measureDesign(GDS.root_node, blocks);
   showSpecs(design_specs);
   UI.setBlocksAvailable(blocks.length > 0);
+  if (blocks.length) {
+    UI.showWelcome({ tour: () => startRoute('tour'), read: () => startRoute('read') });
+  }
 }
 
 function setBlockMapVisible(visible) {
@@ -1846,7 +1864,12 @@ function updateBlockMap() {
   const layers = Object.keys(GDS.layers).length - 1;
   const top = GDS.root_node.scene_bounding_box.max.z + experimental_separate_layers_level * layers;
   camera.updateMatrixWorld();
-  block_map.update(camera, height_scale, top, tour_step >= 0 ? blocks[tour_step].id : null);
+  const active = tour_step >= 0 ? route[tour_step].block.id : null;
+  const path =
+    tour_step >= 0 && route_name != 'tour'
+      ? route.slice(0, tour_step + 1).map((stop) => stop.block.id)
+      : [];
+  block_map.update(camera, height_scale, top, active, path);
 }
 
 function focusBlock(block) {
@@ -1859,30 +1882,63 @@ function focusBlock(block) {
 }
 
 function pickBlock(block) {
-  showTourStep(blocks.indexOf(block));
-  UI.setButtonActive('tour', true);
+  startRoute('tour', blocks.indexOf(block), false);
 }
 
-function showTourStep(step) {
+function startRoute(name, step = 0, playing = name != 'tour') {
   if (!block_map) return;
-  tour_step = (step + blocks.length) % blocks.length;
-  const block = blocks[tour_step];
+  stopTour();
+  UI.hideWelcome();
+  route_name = name;
+  route = name == 'tour' ? tourRoute(blocks) : flowRoute(name, blocks);
+  UI.setButtonActive(name, true);
   setBlockMapVisible(true);
-  focusBlock(block);
-  UI.showTour(tour_step, blocks.length, block, {
-    back: () => showTourStep(tour_step - 1),
-    next: () => showTourStep(tour_step + 1),
-    close: () => {
-      stopTour();
-      zoomNode(GDS.root_node);
+  if (name != 'tour') {
+    view_direction = VIEW_TOP;
+    zoomNode(GDS.root_node);
+  }
+  showTourStep(step, playing);
+}
+
+function showTourStep(step, playing = false) {
+  clearTimeout(play_timer);
+  tour_step = (step + route.length) % route.length;
+  const stop = route[tour_step];
+  if (route_name == 'tour') focusBlock(stop.block);
+  if (playing && tour_step < route.length - 1) {
+    play_timer = setTimeout(() => {
+      showTourStep(tour_step + 1, true);
+      requestRender();
+    }, STEP_MS);
+  } else {
+    playing = false;
+  }
+  const kind = { tour: 'Tour', read: 'Reading', write: 'Writing' }[route_name];
+  UI.showTour(
+    { step: tour_step, total: route.length, kind, stop, playing },
+    {
+      back: () => showTourStep(tour_step - 1),
+      next: () => showTourStep(tour_step + 1),
+      play: () => showTourStep(tour_step == route.length - 1 ? 0 : tour_step, !playing),
+      close: () => {
+        stopTour();
+        zoomNode(GDS.root_node);
+      },
     },
-  });
+  );
 }
 
 function stopTour() {
+  clearTimeout(play_timer);
   tour_step = -1;
   UI.hideTour();
-  UI.setButtonActive('tour', false);
+  for (const name of ['tour', 'read', 'write']) UI.setButtonActive(name, false);
+}
+
+function toggleRoute(name) {
+  if (tour_step >= 0 && route_name == name) stopTour();
+  else startRoute(name);
+  return tour_step >= 0;
 }
 
 function requestRender(scene_changed = true) {

@@ -23,6 +23,7 @@ Open `http://localhost:5173/?url=tinytapeout.gds` to load the sample layout. Add
 | `src/layer_info.js`           | Plain-language layer names and friendly colors                |
 | `src/blocks.js`               | SRAM block detection by OpenRAM cell names, block map labels  |
 | `src/specs.js`                | Specs measured from the layout or read from a `.lib`          |
+| `src/flows.js`                | Read, write and tour step text                                |
 | `src/ui.js`                   | Legend, toolbar and hover tooltip                             |
 | `src/pdk_layers.js`           | Per-process layer numbers, heights and colors                 |
 | `index.html`                  | Page layout and CSS                                           |
@@ -30,7 +31,7 @@ Open `http://localhost:5173/?url=tinytapeout.gds` to load the sample layout. Add
 
 ## Ideas still open
 
-- Animate the path of a read and a write across the block map
+- A short quiz after the tour
 - A way to load the sample layout from the empty drop screen
 - True ambient occlusion and softer shadows on capable GPUs
 

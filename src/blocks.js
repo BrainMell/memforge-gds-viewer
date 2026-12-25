@@ -151,13 +151,39 @@ export function createBlockMap(blocks, onPick) {
   }
 
   const point = new THREE.Vector3();
+  const trail = document.querySelector('#flow polyline');
+  const dot = document.querySelector('#flow circle');
+  const motion = dot.querySelector('animateMotion');
+  const positions = new Map();
+  let last_segment = '';
+
+  function drawFlow(path) {
+    const points = path.map((id) => positions.get(id)).filter(Boolean);
+    document.getElementById('flow').classList.toggle('hidden', points.length == 0);
+    if (!points.length) {
+      last_segment = '';
+      return;
+    }
+    trail.setAttribute('points', points.join(' '));
+    const to = points[points.length - 1];
+    const from = points[points.length - 2] ?? to;
+    const segment = `M${from} L${to}`;
+    if (segment == last_segment) return;
+    last_segment = segment;
+    motion.setAttribute('path', segment);
+    motion.beginElement();
+  }
+
   const widths = new Map();
 
   return {
     group,
-    update(camera, height_scale, top, active) {
+    update(camera, height_scale, top, active, path = []) {
       layer.classList.toggle('hidden', !group.visible);
-      if (!group.visible) return;
+      if (!group.visible) {
+        drawFlow([]);
+        return;
+      }
       const placed = [];
       for (const { block, plates, material, label } of items) {
         const dimmed = active != null && active != block.id;
@@ -181,13 +207,16 @@ export function createBlockMap(blocks, onPick) {
         }
         placed.push({ x, y, half });
         label.style.transform = `translate(-50%, -50%) translate(${x}px, ${y}px)`;
+        positions.set(block.id, `${x.toFixed(0)},${(y - 22).toFixed(0)}`);
       }
+      drawFlow(path);
     },
     dispose() {
       items.forEach(({ plates, material }) => {
         plates.forEach((plate) => plate.geometry.dispose());
         material.dispose();
       });
+      drawFlow([]);
       group.removeFromParent();
       layer.innerHTML = '';
     },
