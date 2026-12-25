@@ -196,6 +196,26 @@
             color: var(--muted);
         }
 
+        #layerLabels {
+            position: absolute;
+            inset: 0;
+            overflow: hidden;
+            pointer-events: none;
+        }
+
+        .layerLabel {
+            position: absolute;
+            left: 0;
+            top: 0;
+            padding: 2px 9px;
+            border-left: 6px solid;
+            border-radius: 6px;
+            background: var(--card);
+            font-size: 12px;
+            font-weight: bold;
+            white-space: nowrap;
+        }
+
         #blockLabels {
             position: absolute;
             inset: 0;
@@ -522,6 +542,8 @@
         Arrows: move through the hierarchy, Esc: clear<br>
         <span id="heightNote"></span>
     </div>
+
+    <div id="layerLabels" class="hidden"></div>
 
     <div id="blockLabels" class="hidden"></div>
 

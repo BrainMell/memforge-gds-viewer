@@ -9,6 +9,7 @@ import { createEffects } from './effects.js';
 import * as UI from './ui.js';
 import { createBlockMap, findBlocks, shortName } from './blocks.js';
 import { flowRoute, tourRoute } from './flows.js';
+import { buildLayerLabels, updateLayerLabels } from './layer_labels.js';
 import { initSpecs, measureDesign, showSpecs } from './specs.js';
 
 // We can't load HTTP resources anyway, so let's just assume HTTPS
@@ -60,6 +61,7 @@ let mouse, mouse_moved, mouse_down_time;
 
 let animation_last_time = 0;
 
+const VIEW_EXPLODED = new THREE.Vector3(-0.45, -0.85, 0.3).normalize();
 const VIEW_3D = new THREE.Vector3(-0.35, -0.72, 0.6).normalize();
 const VIEW_TOP = new THREE.Vector3(0, -0.001, 1).normalize();
 const SKIES = {
@@ -71,6 +73,11 @@ let effects, key_light, floor_mesh, refresh_legend, hover_timer;
 let view_direction = VIEW_3D;
 let height_scale = 1;
 let chip_height = 1;
+let layer_ranks = {};
+let layer_bases = {};
+let layer_gap = 0;
+
+const EXPLODE_LEVEL = 5;
 let block_map, design_specs;
 let blocks = [];
 let tour_step = -1;
@@ -804,12 +811,7 @@ function animate() {
       experimental_separate_layers_level = experimental_separate_layers_target;
     }
 
-    for (let mesh_name in GDS.meshes) {
-      const mesh = GDS.meshes[mesh_name];
-      const layer_order =
-        GDS.layers[GDS.makeLayerId(mesh.layer_number, mesh.layer_datatype)].visual_order;
-      mesh.threejs_instanced_mesh.position.z = experimental_separate_layers_level * layer_order;
-    }
+    positionLayers();
   }
 
   renderScene();
@@ -1157,7 +1159,7 @@ function turnOffHighlight() {
 
 function getViewBox(bounding_box) {
   const box = bounding_box.clone();
-  box.max.z += experimental_separate_layers_target * (Object.keys(GDS.layers).length - 1);
+  box.max.z += experimental_separate_layers_target * layer_gap * topRank();
   box.min.z *= height_scale;
   box.max.z *= height_scale;
   return box;
@@ -1501,9 +1503,9 @@ function buildMeshesScene(top_node, main_matrix) {
     instanced_mesh.name = reference_mesh.name;
     instanced_mesh.castShadow = true;
     instanced_mesh.receiveShadow = true;
-    instanced_mesh.position.z =
-      experimental_separate_layers_level *
-      GDS.layers[GDS.makeLayerId(mesh.layer_number, mesh.layer_datatype)].visual_order;
+    instanced_mesh.position.z = layerOffset(
+      GDS.makeLayerId(mesh.layer_number, mesh.layer_datatype),
+    );
 
     let color = new THREE.Color(1, 1, 1);
     for (let j = 0; j < mesh.instances.length; j++) {
@@ -1551,6 +1553,7 @@ function buildScene(node, reset_camera = true) {
 
   applyQuality();
   fitSceneToDesign();
+  prepareExplodedView();
   buildBlockMap();
 
   // // Test for checking nodes bounding boxes
@@ -1627,6 +1630,7 @@ function setHeightScale(scale) {
   height_scale = scale;
   if (!scene_root_group || !GDS.root_node) return;
   scene_root_group.scale.z = scale;
+  updateLayerGap();
   UI.setHeightNote(scale);
 
   const box = GDS.root_node.scene_bounding_box;
@@ -1648,6 +1652,7 @@ function setHeightScale(scale) {
 
 function renderScene() {
   updateBlockMap();
+  updateExplodedLabels();
   const black = experimental_bw_mode_on;
   const sky = SKIES[UI.isDark() ? 'dark' : 'light'];
   effects.setSky(black ? [0, 0, 0] : sky.top, black ? [0, 0, 0] : sky.bottom);
@@ -1789,7 +1794,13 @@ function initToolbar() {
     },
     explode() {
       const on = experimental_separate_layers_target == 0;
-      const level = on ? Math.min(10, Math.round((chip_height / 4) * 100) / 100) : 0;
+      const level = on ? EXPLODE_LEVEL : 0;
+      if (on) {
+        stopTour();
+        setBlockMapVisible(false);
+      }
+      view_direction = on ? VIEW_EXPLODED : VIEW_3D;
+      UI.setButtonActive('viewTop', false);
       experimental_separate_layers_target = level;
       experimentalSettings['Separate layers'] = level;
       zoomNode(GDS.root_node);
@@ -1859,10 +1870,69 @@ function setBlockMapVisible(visible) {
   UI.setButtonActive('blocks', visible);
 }
 
+function topRank() {
+  return Math.max(0, Object.keys(layer_ranks).length - 1);
+}
+
+function layerOffset(layer_id) {
+  return experimental_separate_layers_level * layer_gap * (layer_ranks[layer_id] ?? 0);
+}
+
+function positionLayers() {
+  for (const mesh of Object.values(GDS.meshes)) {
+    if (!mesh.threejs_instanced_mesh) continue;
+    mesh.threejs_instanced_mesh.position.z = layerOffset(
+      GDS.makeLayerId(mesh.layer_number, mesh.layer_datatype),
+    );
+  }
+}
+
+function updateLayerGap() {
+  const size = GDS.root_node.scene_bounding_box.getSize(new THREE.Vector3());
+  layer_gap = (Math.max(size.x, size.y) * 0.012) / height_scale;
+  positionLayers();
+}
+
+function prepareExplodedView() {
+  layer_bases = {};
+  for (const mesh of Object.values(GDS.meshes)) {
+    const layer_id = GDS.makeLayerId(mesh.layer_number, mesh.layer_datatype);
+    mesh.threejs_mesh.geometry.computeBoundingBox();
+    const base = mesh.threejs_mesh.geometry.boundingBox.min.z;
+    layer_bases[layer_id] = Math.min(base, layer_bases[layer_id] ?? base);
+  }
+  const used = Object.keys(layer_bases).sort(
+    (a, b) => GDS.layers[a].visual_order - GDS.layers[b].visual_order,
+  );
+  layer_ranks = Object.fromEntries(used.map((layer_id, rank) => [layer_id, rank]));
+  updateLayerGap();
+
+  buildLayerLabels(
+    used.map((layer_id) => {
+      const { info, name } = GDS.layers[layer_id];
+      return { layer_id, text: info.key == 'plugs' ? `${info.label} (${name})` : info.label };
+    }),
+  );
+}
+
+function updateExplodedLabels() {
+  camera.updateMatrixWorld();
+  updateLayerLabels(
+    camera,
+    experimental_separate_layers_level > 0.5 && !block_map?.group.visible,
+    GDS.root_node.scene_bounding_box,
+    ({ layer_id }) => (layer_bases[layer_id] + layerOffset(layer_id)) * height_scale,
+    ({ layer_id }) => viewSettings.layers_visibility[GDS.layers[layer_id].name],
+    ({ layer_id }) =>
+      '#' + GDS.layers[layer_id].threejs_material.color.getHexString(THREE.LinearSRGBColorSpace),
+  );
+}
+
 function updateBlockMap() {
   if (!block_map) return;
-  const layers = Object.keys(GDS.layers).length - 1;
-  const top = GDS.root_node.scene_bounding_box.max.z + experimental_separate_layers_level * layers;
+  const top =
+    GDS.root_node.scene_bounding_box.max.z +
+    experimental_separate_layers_level * layer_gap * topRank();
   camera.updateMatrixWorld();
   const active = tour_step >= 0 ? route[tour_step].block.id : null;
   const path =
@@ -1989,7 +2059,7 @@ function hideFineDetail() {
   const distance = camera.position.distanceTo(cameraControls.target);
   const world_per_pixel =
     (2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / window.innerHeight;
-  const tiny_plugs = world_per_pixel > 0.35;
+  const tiny_plugs = world_per_pixel > 0.35 && experimental_separate_layers_level == 0;
   const top_down = Object.entries(GDS.layers).sort((a, b) => b[1].visual_order - a[1].visual_order);
   let drawn = 0;
   for (const [layer_id, layer] of top_down) {

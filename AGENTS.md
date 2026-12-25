@@ -24,6 +24,7 @@ Open `http://localhost:5173/?url=tinytapeout.gds` to load the sample layout. Add
 | `src/blocks.js`               | SRAM block detection by OpenRAM cell names, block map labels  |
 | `src/specs.js`                | Specs measured from the layout or read from a `.lib`          |
 | `src/flows.js`                | Read, write and tour step text                                |
+| `src/layer_labels.js`         | Layer names shown in the exploded view                        |
 | `src/ui.js`                   | Legend, toolbar and hover tooltip                             |
 | `src/pdk_layers.js`           | Per-process layer numbers, heights and colors                 |
 | `index.html`                  | Page layout and CSS                                           |
