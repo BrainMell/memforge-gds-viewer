@@ -136,30 +136,3 @@ export function hideTour() {
 export function setPerformanceNote(heavy) {
   document.getElementById('performanceNote').classList.toggle('hidden', !heavy);
 }
-
-const WELCOME_KEY = 'viewer-welcomed';
-
-export function showWelcome(actions) {
-  try {
-    if (localStorage.getItem(WELCOME_KEY)) return;
-  } catch {
-    return;
-  }
-  const card = document.getElementById('welcome');
-  for (const button of card.querySelectorAll('button')) {
-    button.onclick = () => {
-      hideWelcome();
-      actions[button.dataset.welcome]?.();
-    };
-  }
-  card.classList.remove('hidden');
-}
-
-export function hideWelcome() {
-  document.getElementById('welcome').classList.add('hidden');
-  try {
-    localStorage.setItem(WELCOME_KEY, '1');
-  } catch {
-    return;
-  }
-}

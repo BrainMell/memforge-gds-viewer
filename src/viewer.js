@@ -10,6 +10,7 @@ import * as UI from './ui.js';
 import { createBlockMap, findBlocks, shortName } from './blocks.js';
 import { flowRoute, tourRoute } from './flows.js';
 import { buildLayerLabels, updateLayerLabels } from './layer_labels.js';
+import { applySurfaces, createDie, scaleDie } from './surfaces.js';
 import { initSpecs, measureDesign, showSpecs } from './specs.js';
 
 // We can't load HTTP resources anyway, so let's just assume HTTPS
@@ -76,6 +77,8 @@ let chip_height = 1;
 let layer_ranks = {};
 let layer_bases = {};
 let layer_gap = 0;
+let die_mesh;
+let shadows_stale = false;
 
 const EXPLODE_LEVEL = 5;
 let block_map, design_specs;
@@ -1554,6 +1557,7 @@ function buildScene(node, reset_camera = true) {
   applyQuality();
   fitSceneToDesign();
   prepareExplodedView();
+  buildSurfaces();
   buildBlockMap();
 
   // // Test for checking nodes bounding boxes
@@ -1636,7 +1640,8 @@ function setHeightScale(scale) {
   const box = GDS.root_node.scene_bounding_box;
   const center = box.getCenter(new THREE.Vector3());
   const radius = box.getSize(new THREE.Vector3()).length() * 0.6 + 0.001;
-  floor_mesh.position.set(center.x, center.y, box.min.z * scale - radius * 0.02);
+  floor_mesh.position.set(center.x, center.y, box.min.z * scale - radius * 0.08);
+  if (die_mesh) scaleDie(die_mesh, box.min.z, scale);
 
   key_light.target.position.set(center.x, center.y, 0);
   key_light.position.set(center.x - radius, center.y - radius * 0.4, radius * 1.2);
@@ -1661,7 +1666,14 @@ function renderScene() {
   const all_layers = camera.layers.mask;
   if (heavy_design) hideFineDetail();
 
-  if (experimentalSettings.Outlines && !performanceSettings.logarithmicDepthBuffer && !black) {
+  if (reduced_quality && renderer.shadowMap.needsUpdate) shadows_stale = true;
+
+  if (
+    experimentalSettings.Outlines &&
+    !reduced_quality &&
+    !performanceSettings.logarithmicDepthBuffer &&
+    !black
+  ) {
     effects.render(scene, camera);
   } else {
     const flat = black ? [0, 0, 0] : sky.bottom;
@@ -1860,9 +1872,6 @@ function buildBlockMap() {
   design_specs = measureDesign(GDS.root_node, blocks);
   showSpecs(design_specs);
   UI.setBlocksAvailable(blocks.length > 0);
-  if (blocks.length) {
-    UI.showWelcome({ tour: () => startRoute('tour'), read: () => startRoute('read') });
-  }
 }
 
 function setBlockMapVisible(visible) {
@@ -1958,7 +1967,6 @@ function pickBlock(block) {
 function startRoute(name, step = 0, playing = name != 'tour') {
   if (!block_map) return;
   stopTour();
-  UI.hideWelcome();
   route_name = name;
   route = name == 'tour' ? tourRoute(blocks) : flowRoute(name, blocks);
   UI.setButtonActive(name, true);
@@ -2018,7 +2026,10 @@ function requestRender(scene_changed = true) {
 
 function initRenderTriggers() {
   for (const name of ['pointerup', 'click', 'keydown', 'keyup', 'input', 'change', 'resize']) {
-    window.addEventListener(name, () => setTimeout(requestRender));
+    window.addEventListener(name, (event) => {
+      const on_chip = event.target == renderer.domElement;
+      setTimeout(() => requestRender(!on_chip));
+    });
   }
   const legend = document.getElementById('legendList');
   for (const name of ['pointerover', 'pointerout']) {
@@ -2045,13 +2056,9 @@ function applyQuality() {
   const heavy = triangles > HEAVY_TRIANGLES;
   if (heavy == heavy_design) return;
   heavy_design = heavy;
-  experimentalSettings.Shadows = !heavy;
-  experimentalSettings.Outlines = !heavy;
-  key_light.castShadow = !heavy;
   renderer.setPixelRatio(heavy ? 1 : Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
   effects.setSize();
-  viewSettings.gui?.controllersRecursive().forEach((c) => c.updateDisplay());
   UI.setPerformanceNote(heavy);
 }
 
@@ -2081,6 +2088,10 @@ function setReducedQuality(reduced) {
   renderer.setPixelRatio(reduced ? MOTION_PIXEL_RATIO : 1);
   renderer.setSize(window.innerWidth, window.innerHeight);
   effects.setSize();
+  if (!reduced && shadows_stale) {
+    renderer.shadowMap.needsUpdate = true;
+    shadows_stale = false;
+  }
   pending_frames = 3;
 }
 
@@ -2119,4 +2130,17 @@ function resetView() {
   view_direction = VIEW_3D;
   zoomNode(GDS.root_node);
   requestRender();
+}
+
+function buildSurfaces() {
+  applySurfaces(renderer, GDS.layers);
+  die_mesh = undefined;
+  const has_base = Object.keys(layer_ranks).some(
+    (layer_id) => GDS.layers[layer_id].info.label == 'Silicon base',
+  );
+  if (!has_base) {
+    die_mesh = createDie(renderer, GDS.root_node.scene_bounding_box);
+    scene_root_group.add(die_mesh);
+  }
+  setHeightScale(height_scale);
 }

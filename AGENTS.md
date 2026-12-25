@@ -25,6 +25,7 @@ Open `http://localhost:5173/?url=tinytapeout.gds` to load the sample layout. Add
 | `src/specs.js`                | Specs measured from the layout or read from a `.lib`          |
 | `src/flows.js`                | Read, write and tour step text                                |
 | `src/layer_labels.js`         | Layer names shown in the exploded view                        |
+| `src/surfaces.js`             | Reflections and the silicon die under the layout              |
 | `src/ui.js`                   | Legend, toolbar and hover tooltip                             |
 | `src/pdk_layers.js`           | Per-process layer numbers, heights and colors                 |
 | `index.html`                  | Page layout and CSS                                           |
